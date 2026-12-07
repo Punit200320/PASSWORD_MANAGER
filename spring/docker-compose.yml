@@ -1,0 +1,11 @@
+services:
+  vaultshield:
+    build: .
+    ports:
+      - "8090:8090"
+    volumes:
+      - vaultshield-data:/root/.vaultshield
+    restart: unless-stopped
+
+volumes:
+  vaultshield-data:

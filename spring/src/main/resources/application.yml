@@ -1,0 +1,15 @@
+spring:
+  application:
+    name: vaultshield
+
+server:
+  port: 8080
+
+vaultshield:
+  file: ${VAULTSHIELD_FILE:${user.home}/.vaultshield/vault.json}
+  auto-lock-ms: 300000
+
+  # Brute-force protection on unlock/create
+  rate-limit:
+    max-attempts: 5
+    window-ms: 60000

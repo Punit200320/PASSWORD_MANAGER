@@ -1,0 +1,17 @@
+# Dependencies / build output
+node_modules/
+dist/
+spring/target/
+*.log
+
+# Vault data (secrets must never be committed)
+.vaultshield/
+vault.json
+*.vaultshield.backup.json
+spring/app.log
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

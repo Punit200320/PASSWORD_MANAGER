@@ -1,0 +1,25 @@
+{
+  "name": "vaultshield",
+  "version": "1.0.0",
+  "description": "Secure CLI password manager: Argon2id + AES-256-GCM key hierarchy",
+  "type": "module",
+  "bin": {
+    "vaultshield": "dist/cli/index.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepublishOnly": "npm run build",
+    "test": "node --import tsx --test tests/vault.test.ts tests/e2e.test.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "hash-wasm": "^4.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0"
+  }
+}
