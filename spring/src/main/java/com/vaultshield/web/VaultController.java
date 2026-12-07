@@ -42,6 +42,13 @@ public class VaultController {
         this.vaultPath = Path.of(path);
     }
 
+    /** Liveness probe for orchestrators (Render health check). Returns 200.
+     *  Does no I/O; the service is up if this responds. */
+    @GetMapping("/health")
+    public ResponseEntity<?> health() {
+        return ResponseEntity.ok(Map.of("status", "UP"));
+    }
+
     private UnlockedVault requireSession(String session) {
         return sessions.get(session);
     }

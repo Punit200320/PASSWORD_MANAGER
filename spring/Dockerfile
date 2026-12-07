@@ -14,4 +14,5 @@ COPY --from=build /app/target/*.jar app.jar
 # Vault data lives in a mountable volume, never in the image.
 VOLUME ["/root/.vaultshield"]
 EXPOSE 8090
-ENTRYPOINT ["java","-jar","app.jar","--server.port=8090"]
+# Listen on $PORT when set (Render), else 8090 for local runs.
+ENTRYPOINT ["sh","-c","exec java -jar app.jar --server.port=${PORT:-8090}"]

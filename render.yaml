@@ -1,0 +1,37 @@
+# Render Blueprint for VaultShield
+#
+# How to use:
+#   1. Push the repo to GitHub (https://github.com/Punit200320/PASSWORD_MANAGER).
+#   2. In the Render Dashboard → "New" → "Blueprint" → paste this repo URL,
+#      or use the "Render Blueprint" GitHub App pointing at the root of the repo.
+#   3. Render reads this file and provisions the Web Service automatically.
+#
+# Notes:
+#   - Uses the Docker runtime (spring/Dockerfile) — no build/start command needed.
+#   - The container listens on $PORT (injected by Render); the ENTRYPOINT
+#     falls back to 8090 for local runs.
+#   - Health check hits /api/health, which returns 200 (public endpoint).
+#   - Persistent disk is recommended so the encrypted vault survives deploys.
+#     Free-tier instances do NOT support disks, so on Free the filesystem is
+#     ephemeral (vault is reset on each redeploy).
+
+services:
+  - type: web
+    name: vaultshield
+    runtime: docker
+    repo: https://github.com/Punit200320/PASSWORD_MANAGER.git
+    dockerContext: ./spring
+    dockerfilePath: ./spring/Dockerfile
+    plan: starter          # starter+ for persistent disk; free works without disk
+    healthCheckPath: /api/health
+    healthCheckTimeout: 180
+    autoDeploy: true
+    disk:
+      name: vaultshield-data
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: VAULTSHIELD_FILE
+        value: /var/data/vault.json
+      - key: JAVA_OPTS
+        value: -Xmx256m -Xms64m
