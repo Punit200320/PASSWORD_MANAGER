@@ -194,6 +194,39 @@ public class VaultController {
                 .body(json);
     }
 
+    /** Save the master password in the OS keychain for convenient unlock. */
+    @PostMapping("/keychain/remember")
+    public ResponseEntity<?> rememberKeychain(@RequestHeader HttpHeaders headers,
+                                             @RequestBody Map<String, String> req) throws Exception {
+        requireSession(session(headers)); // must be unlocked to remember
+        String vaultId = req.getOrDefault("vaultId", "default");
+        String masterPassword = req.get("masterPassword");
+        if (masterPassword == null || masterPassword.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "masterPassword is required"));
+        }
+        service.rememberUnlock(vaultId, masterPassword);
+        return ResponseEntity.ok(Map.of("ok", true, "stored", service.hasStoredUnlock(vaultId)));
+    }
+
+    /** Forget the stored master password for a vault. */
+    @DeleteMapping("/keychain/remember")
+    public ResponseEntity<?> forgetKeychain(@RequestHeader HttpHeaders headers,
+                                           @RequestParam(defaultValue = "default") String vaultId) {
+        requireSession(session(headers));
+        service.forgetUnlock(vaultId);
+        return ResponseEntity.ok(Map.of("ok", true, "stored", service.hasStoredUnlock(vaultId)));
+    }
+
+    /** Check whether unlock material is stored in the OS keychain. */
+    @GetMapping("/keychain/status")
+    public ResponseEntity<?> keychainStatus(@RequestHeader HttpHeaders headers,
+                                           @RequestParam(defaultValue = "default") String vaultId) {
+        requireSession(session(headers));
+        return ResponseEntity.ok(Map.of(
+                "stored", service.hasStoredUnlock(vaultId),
+                "available", service.usesOsKeychain()));
+    }
+
     private String session(HttpHeaders headers) {
         String s = headers.getFirst("X-Session");
         if (s == null) throw new SecurityException("Missing X-Session header.");

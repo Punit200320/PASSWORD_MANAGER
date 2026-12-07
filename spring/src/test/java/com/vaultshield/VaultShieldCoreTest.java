@@ -23,41 +23,41 @@ class VaultShieldCoreTest {
 
     @Test
     void aesRoundTrip() throws Exception {
-        Sealed s = AesGcm.seal(KEY, "super secret".getBytes(StandardCharsets.UTF_8), null);
-        byte[] open = AesGcm.open(KEY, s, null);
+        Sealed s = AesGcm.INSTANCE.seal(KEY, "super secret".getBytes(StandardCharsets.UTF_8), null);
+        byte[] open = AesGcm.INSTANCE.open(KEY, s, null);
         assertEquals("super secret", new String(open, StandardCharsets.UTF_8));
     }
 
     @Test
     void aesRejectsTamperedCiphertext() throws Exception {
-        Sealed s = AesGcm.seal(KEY, "message".getBytes(StandardCharsets.UTF_8), null);
+        Sealed s = AesGcm.INSTANCE.seal(KEY, "message".getBytes(StandardCharsets.UTF_8), null);
         byte[] ct = Base64.getDecoder().decode(s.ct());
         ct[0] ^= 0x01;
         Sealed tampered = new Sealed(Base64.getEncoder().encodeToString(ct), s.iv());
-        assertThrows(Exception.class, () -> AesGcm.open(KEY, tampered, null));
+        assertThrows(Exception.class, () -> AesGcm.INSTANCE.open(KEY, tampered, null));
     }
 
     @Test
     void aesRejectsWrongKey() throws Exception {
-        Sealed s = AesGcm.seal(KEY, "msg".getBytes(StandardCharsets.UTF_8), null);
+        Sealed s = AesGcm.INSTANCE.seal(KEY, "msg".getBytes(StandardCharsets.UTF_8), null);
         byte[] other = new byte[32];
         new java.security.SecureRandom().nextBytes(other);
-        assertThrows(Exception.class, () -> AesGcm.open(other, s, null));
+        assertThrows(Exception.class, () -> AesGcm.INSTANCE.open(other, s, null));
     }
 
     @Test
-    void argon2DerivesStableKey() {
-        String salt = Argon2Kdf.newSalt();
-        byte[] k1 = Argon2Kdf.derive(MASTER, salt);
-        byte[] k2 = Argon2Kdf.derive(MASTER, salt);
+    void argon2DerivesStableKey() throws Exception {
+        String salt = Argon2Kdf.INSTANCE.newSalt();
+        byte[] k1 = Argon2Kdf.INSTANCE.derive(MASTER, salt);
+        byte[] k2 = Argon2Kdf.INSTANCE.derive(MASTER, salt);
         assertEquals(32, k1.length);
         assertArrayEquals(k1, k2);
     }
 
     @Test
-    void argon2DifferentSaltsDifferentKeys() {
-        byte[] k1 = Argon2Kdf.derive(MASTER, Argon2Kdf.newSalt());
-        byte[] k2 = Argon2Kdf.derive(MASTER, Argon2Kdf.newSalt());
+    void argon2DifferentSaltsDifferentKeys() throws Exception {
+        byte[] k1 = Argon2Kdf.INSTANCE.derive(MASTER, Argon2Kdf.INSTANCE.newSalt());
+        byte[] k2 = Argon2Kdf.INSTANCE.derive(MASTER, Argon2Kdf.INSTANCE.newSalt());
         assertFalse(java.util.Arrays.equals(k1, k2));
     }
 
@@ -67,20 +67,18 @@ class VaultShieldCoreTest {
         UnlockedVault vault = svc.create("Test", MASTER);
         assertThrows(Exception.class, () -> svc.unlock(vault.file(), "wrong password!!!"));
         UnlockedVault unlocked = svc.unlock(vault.file(), MASTER);
-        assertNotNull(unlocked);
+        assertEquals(0, svc.list(unlocked).size());
     }
 
     @Test
     void detectsTampering() throws Exception {
         VaultService svc = new VaultService();
         UnlockedVault vault = svc.create("Test", MASTER);
-        svc.add(vault, new EntryPlaintext("Gmail", "u", "https://gmail.com", "", "pw1"), null);
-        // flip a bit in first entry ciphertext
-        Entry e = vault.file().getEntries().get(0);
-        Sealed s = e.getSealed();
-        byte[] ct = Base64.getDecoder().decode(s.ct());
+        Entry e = svc.add(vault,
+                new EntryPlaintext("A", "u", "", "", "secret123"), null);
+        byte[] ct = Base64.getDecoder().decode(e.getSealed().ct());
         ct[0] ^= 0x01;
-        e.setSealed(new Sealed(Base64.getEncoder().encodeToString(ct), s.iv()));
+        e.setSealed(new Sealed(Base64.getEncoder().encodeToString(ct), e.getSealed().iv()));
         assertThrows(SecurityException.class, () -> svc.unlock(vault.file(), MASTER));
     }
 

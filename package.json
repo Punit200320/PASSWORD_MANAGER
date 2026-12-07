@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "prepublishOnly": "npm run build",
-    "test": "node --import tsx --test tests/vault.test.ts tests/e2e.test.ts"
+    "test": "node --import tsx --test tests/vault.test.ts tests/e2e.test.ts tests/generator-bias.test.ts"
   },
   "engines": {
     "node": ">=20"

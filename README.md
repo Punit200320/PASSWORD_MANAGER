@@ -161,3 +161,48 @@ would add: secure in-memory key handling (zeroization), OS keychain-backed
 unlock, a proper TTY prompt for the master password (never argv/env), encrypted
 sync, and a GUI. The crypto and storage layers are designed to be reused
 directly by such a front end.
+
+---
+
+## 8. Recent hardening: injected crypto, zeroization, OS keychain, CI
+
+### 8.1 Dependency-injected crypto (`crypto/Aead.java`, `crypto/Kdf.java`)
+The encryption and KDF primitives are now behind interfaces (`Aead`, `Kdf`)
+wired as Spring beans (`config/CryptoConfig.java`). `VaultService` depends on
+the interfaces, not on concrete classes — so the provider can be swapped
+(e.g. a FIPS-validated JCA provider) or mocked in tests without touching
+service code. `AesGcm` and `Argon2Kdf` implement the interfaces and expose a
+stateless `INSTANCE` for legacy call sites.
+
+### 8.2 Key zeroization (`crypto/MemoryZeroizer.java`)
+Password-derived key material (`byte[]` KEK) is wiped immediately after use via
+`MemoryZeroizer.wipe(...)` inside `try/finally`, reducing the window in which
+secret keys exist in heap. The DEK intentionally lives in memory only while the
+vault is unlocked.
+
+### 8.3 OS keychain (`security/Keychain.java` + providers)
+A `Keychain` abstraction persists material in the operating system's credential
+store, protected by the OS user account:
+- `CommandLineKeychain` — Windows DPAPI (PowerShell), macOS `security`, Linux
+  `secret-tool` (libsecret).
+- `InMemoryKeychain` — fallback for dev/headless CI.
+
+`config/KeychainConfig.java` selects the OS provider when available, else the
+in-memory store. `VaultService` exposes `rememberUnlock`/`forgetUnlock`/
+`hasStoredUnlock`, and the REST API adds:
+- `POST /api/keychain/remember` — store the master password for this device.
+- `DELETE /api/keychain/remember` — forget it.
+- `GET  /api/keychain/status` — whether OS keychain is in use.
+
+### 8.4 CI (` .github/workflows/ci.yml`)
+GitHub Actions runs on push/PR to `main`:
+- Node: `npm ci` → `tsc --noEmit` → `npm test` (incl. generator uniformity
+  chi-square) → `npm audit --audit-level=high`.
+- Spring: `mvn test` → `mvn package` → `mvn dependency:tree` (informational).
+
+### 8.5 Security-boundary tests (`src/test/.../SecurityBoundaryTest.java`)
+`@SpringBootTest` + MockMvc verify the protections are actually enforced:
+CSP/nosniff/frame headers, CSRF 403 without a token, brute-force 429 rate
+limiting, 401 on missing/invalid session, 400 on malformed JSON, AES tamper
+rejection, and the create→add→reveal round-trip.
+

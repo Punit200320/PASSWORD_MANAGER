@@ -1,10 +1,16 @@
 package com.vaultshield.service;
 
+import com.vaultshield.crypto.Aead;
 import com.vaultshield.crypto.AesGcm;
 import com.vaultshield.crypto.AesGcm.Sealed;
 import com.vaultshield.crypto.Argon2Kdf;
+import com.vaultshield.crypto.Kdf;
 import com.vaultshield.crypto.Keyring;
+import com.vaultshield.crypto.MemoryZeroizer;
 import com.vaultshield.model.*;
+import com.vaultshield.security.InMemoryKeychain;
+import com.vaultshield.security.Keychain;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Mac;
@@ -19,12 +25,40 @@ import java.util.UUID;
 /**
  * Vault operations. The unlocked DEK lives only in an {@link UnlockedVault}
  * (in-memory) — it is never serialized to disk.
+ *
+ * Crypto is dependency-injected ({@link Aead}, {@link Kdf}) so the security
+ * core is testable, auditable and provider-swappable. KEK (password-derived)
+ * key material is wiped immediately after use via {@link MemoryZeroizer}.
  */
 @Service
 public class VaultService {
 
     private static final String INTEGRITY_CONTEXT = "vaultshield/integrity";
     private static final String ENTRY_AAD_PREFIX = "vaultshield/entry/";
+
+    private final Aead aead;
+    private final Kdf kdf;
+    private final Keyring keyring;
+    private final Keychain keychain;
+
+    /** Default wiring preserved for legacy/tests. */
+    public VaultService() {
+        this(AesGcm.INSTANCE, Argon2Kdf.INSTANCE, new InMemoryKeychain());
+    }
+
+    /** Constructor for Spring dependency injection. */
+    public VaultService(Aead aead, Kdf kdf) {
+        this(aead, kdf, new InMemoryKeychain());
+    }
+
+    /** Full constructor: crypto + OS keychain. */
+    @Autowired
+    public VaultService(Aead aead, Kdf kdf, Keychain keychain) {
+        this.aead = aead;
+        this.kdf = kdf;
+        this.keyring = new Keyring(aead);
+        this.keychain = keychain;
+    }
 
     /**
      * An unlocked vault: the on-disk file plus the decrypted DEK in memory.
@@ -33,19 +67,24 @@ public class VaultService {
 
     /** Create a new vault with a fresh random DEK wrapped under the KEK. */
     public UnlockedVault create(String name, String masterPassword) throws Exception {
-        String salt = Argon2Kdf.newSalt();
-        KdfParams kdf = KdfParams.argon2id(
-                Argon2Kdf.MEMORY_KIB, Argon2Kdf.ITERATIONS, Argon2Kdf.PARALLELISM, salt);
+        String salt = kdf.newSalt();
+        KdfParams kdfParams = KdfParams.argon2id(
+                kdf.memoryKiB(), kdf.iterations(), kdf.parallelism(), salt);
 
-        byte[] kek = Argon2Kdf.derive(masterPassword, salt);
-        byte[] dek = new byte[AesGcm.KEY_BYTES];
+        byte[] kek = kdf.derive(masterPassword, salt);
+        byte[] dek = new byte[aead.keyBytes()];
         new java.security.SecureRandom().nextBytes(dek);
-        Sealed wrappedDek = Keyring.wrapDek(kek, dek);
+        Sealed wrappedDek;
+        try {
+            wrappedDek = keyring.wrapDek(kek, dek);
+        } finally {
+            MemoryZeroizer.wipe(kek);
+        }
 
         String now = Instant.now().toString();
         VaultFile file = new VaultFile(
                 new VaultMeta(1, name, now, now),
-                kdf, wrappedDek, "", new java.util.ArrayList<>());
+                kdfParams, wrappedDek, "", new java.util.ArrayList<>());
         UnlockedVault vault = new UnlockedVault(file, dek, UUID.randomUUID().toString());
         recomputeIntegrity(vault);
         return vault;
@@ -53,9 +92,14 @@ public class VaultService {
 
     /** Unlock an existing vault. Throws on wrong master password or tampering. */
     public UnlockedVault unlock(VaultFile file, String masterPassword) throws Exception {
-        byte[] kek = Argon2Kdf.derive(masterPassword, file.getKdf().salt(),
+        byte[] kek = kdf.derive(masterPassword, file.getKdf().salt(),
                 file.getKdf().m(), file.getKdf().t(), file.getKdf().p());
-        byte[] dek = Keyring.unwrapDek(kek, file.getWrappedDek()); // throws if wrong password
+        byte[] dek;
+        try {
+            dek = keyring.unwrapDek(kek, file.getWrappedDek()); // throws if wrong password
+        } finally {
+            MemoryZeroizer.wipe(kek);
+        }
         UnlockedVault vault = new UnlockedVault(file, dek, UUID.randomUUID().toString());
         if (!verifyIntegrity(vault)) {
             throw new SecurityException("Vault integrity check failed: data was tampered with.");
@@ -65,12 +109,16 @@ public class VaultService {
 
     /** Change master password: re-derive KEK and re-wrap the SAME DEK. */
     public void changeMasterPassword(UnlockedVault vault, String newMasterPassword) throws Exception {
-        String salt = Argon2Kdf.newSalt();
-        KdfParams kdf = KdfParams.argon2id(
-                Argon2Kdf.MEMORY_KIB, Argon2Kdf.ITERATIONS, Argon2Kdf.PARALLELISM, salt);
-        byte[] newKek = Argon2Kdf.derive(newMasterPassword, salt);
-        vault.file().setWrappedDek(Keyring.wrapDek(newKek, vault.dek()));
-        vault.file().setKdf(kdf);
+        String salt = kdf.newSalt();
+        KdfParams kdfParams = KdfParams.argon2id(
+                kdf.memoryKiB(), kdf.iterations(), kdf.parallelism(), salt);
+        byte[] newKek = kdf.derive(newMasterPassword, salt);
+        try {
+            vault.file().setWrappedDek(keyring.wrapDek(newKek, vault.dek()));
+        } finally {
+            MemoryZeroizer.wipe(newKek);
+        }
+        vault.file().setKdf(kdfParams);
         recomputeIntegrity(vault);
     }
 
@@ -89,7 +137,7 @@ public class VaultService {
     }
 
     public EntryPlaintext reveal(UnlockedVault vault, Entry entry) throws Exception {
-        byte[] raw = AesGcm.open(vault.dek(), entry.getSealed(), aad(entry.getId()));
+        byte[] raw = aead.open(vault.dek(), entry.getSealed(), aad(entry.getId()));
         String json = new String(raw, StandardCharsets.UTF_8);
         return new com.fasterxml.jackson.databind.ObjectMapper().readValue(json, EntryPlaintext.class);
     }
@@ -97,7 +145,7 @@ public class VaultService {
     public Entry add(UnlockedVault vault, EntryPlaintext plain, String label) throws Exception {
         String id = UUID.randomUUID().toString();
         String now = Instant.now().toString();
-        Sealed sealed = AesGcm.seal(vault.dek(), toJson(plain), aad(id));
+        Sealed sealed = aead.seal(vault.dek(), toJson(plain), aad(id));
         Entry entry = new Entry(id, now, now,
                 label != null ? label : defaultLabel(plain), sealed);
         vault.file().getEntries().add(entry);
@@ -107,7 +155,7 @@ public class VaultService {
 
     public Entry update(UnlockedVault vault, String id, EntryPlaintext plain, String label) throws Exception {
         Entry entry = get(vault, id);
-        entry.setSealed(AesGcm.seal(vault.dek(), toJson(plain), aad(id)));
+        entry.setSealed(aead.seal(vault.dek(), toJson(plain), aad(id)));
         entry.setUpdatedAt(Instant.now().toString());
         if (label != null) entry.setLabel(label);
         recomputeIntegrity(vault);
@@ -168,8 +216,53 @@ public class VaultService {
 
     private String hmac(UnlockedVault vault, String data) throws Exception {
         Mac mac = Mac.getInstance("HmacSHA256");
-        mac.init(new SecretKeySpec(integrityKey(vault.dek()), "HmacSHA256"));
-        return Base64.getEncoder().encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
+        byte[] ik = integrityKey(vault.dek());
+        try {
+            mac.init(new SecretKeySpec(ik, "HmacSHA256"));
+            return Base64.getEncoder().encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));
+        } finally {
+            MemoryZeroizer.wipe(ik);
+        }
+    }
+
+    // ---- OS keychain integration -------------------------------------------------
+
+    private static final String KEYCHAIN_SERVICE = "vaultshield";
+
+    /** Persist the master password in the OS keychain for this vault/account. */
+    public void rememberUnlock(String vaultId, String masterPassword) throws Exception {
+        byte[] secret = masterPassword.getBytes(StandardCharsets.UTF_8);
+        try {
+            keychain.set(KEYCHAIN_SERVICE, vaultId, secret);
+        } finally {
+            MemoryZeroizer.wipe(secret);
+        }
+    }
+
+    /** Remove the stored master password for this vault. */
+    public void forgetUnlock(String vaultId) {
+        try {
+            keychain.delete(KEYCHAIN_SERVICE, vaultId);
+        } catch (Exception e) {
+            // best-effort: nothing meaningful to do if the OS store rejects
+        }
+    }
+
+    /** True if a master password is stored for this vault in the OS keychain. */
+    public boolean hasStoredUnlock(String vaultId) {
+        return keychain.get(KEYCHAIN_SERVICE, vaultId).isPresent();
+    }
+
+    /** Whether the active keychain is OS-backed (vs in-memory fallback). */
+    public boolean usesOsKeychain() {
+        return !(keychain instanceof InMemoryKeychain);
+    }
+
+    /** Retrieve a stored master password (used for convenience unlock). */
+    public char[] storedUnlock(String vaultId) {
+        return keychain.get(KEYCHAIN_SERVICE, vaultId)
+                .map(b -> new String(b, StandardCharsets.UTF_8).toCharArray())
+                .orElse(null);
     }
 
     // ---- Helpers ---------------------------------------------------------------
