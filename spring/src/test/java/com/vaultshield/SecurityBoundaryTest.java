@@ -70,6 +70,13 @@ class SecurityBoundaryTest {
                 .andExpect(header().doesNotExist("Strict-Transport-Security"));
     }
 
+    @Test
+    void healthEndpointReturns200() throws Exception {
+        mvc.perform(get("/api/health"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("UP"));
+    }
+
     /* ---- CSRF ---- */
 
     @Test
