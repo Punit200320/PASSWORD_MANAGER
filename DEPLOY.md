@@ -48,8 +48,7 @@ The repository ships a full test suite that exercises the same paths the live
 service serves:
 
 ```bash
-npm test              # Node core: crypto round-trip, tamper rejection, policy, generator
-cd spring && mvn test # Spring Boot: boundary tests incl. CSRF, rate-limit, 401, tamper
+cd spring && mvn test # Spring Boot: crypto, tamper, CSRF, rate-limit, 401, headers
 ```
 
 Once running, smoke-check the service:

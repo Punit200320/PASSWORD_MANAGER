@@ -1,8 +1,10 @@
 # VaultShield — Secure Password Manager
 
-A dependency-light, security-first CLI password manager built in TypeScript.
-It applies the architecture and cryptographic primitives used by production
-password managers (1Password, Bitwarden), but with a modern, audited stack.
+A security-first password manager built in **Java 21 / Spring Boot 3.5**,
+with a React SPA served by the Spring app. It applies the architecture and
+cryptographic primitives used by production password managers (1Password,
+Bitwarden): Argon2id + AES-256-GCM key-wrapping with a REST API, OS keychain
+support, rate-limited unlock, and a full security-boundary test suite.
 
 ---
 
@@ -96,60 +98,45 @@ Inspired by the design of 1Password / Bitwarden:
 ## 4. Project Layout
 
 ```
-src/
-  crypto/
-    aes.ts        AES-256-GCM seal/open (AEAD)
-    kdf.ts        Argon2id + scrypt KDF
-    keyring.ts    KEK/DEK wrap & unwrap
-  model/
-    types.ts      Vault / Entry / meta types
-  store/
-    vault.ts      Vault class: create, unlock, CRUD, integrity
-    storage.ts    atomic read/write, serialize/parse
-  security/
-    policy.ts     password policy + entropy
-    session.ts    inactivity auto-lock
-    clipboard.ts  timed clipboard clear
-    generator.ts  secure password generator
-  cli/
-    index.ts      CLI entry point
-tests/
-  vault.test.ts   unit tests (crypto, tamper, policy)
-  e2e.test.ts     end-to-end CLI lifecycle
+spring/
+  src/main/java/com/vaultshield/
+    config/        SecurityConfig, CryptoConfig, KeychainConfig
+    crypto/        Aead, AesGcm (AES-GCM), Argon2Kdf, Keyring, MemoryZeroizer
+    model/         VaultFile, Entry, VaultMeta, KdfParams, EntryPlaintext
+    security/      PasswordGenerator, PasswordPolicy, SessionManager, keychain
+    service/       VaultService (key hierarchy, integrity), SessionManager
+    store/         VaultStore (atomic JSON writes)
+    web/           VaultController (REST), ApiExceptionHandler, dto/
+  src/main/resources/
+    static/        React SPA (served same-origin by Spring)
+    application.yml
+  src/test/java/   VaultShieldCoreTest, SecurityBoundaryTest, SecurityProtectionsTest
 ```
 
 ## 5. Usage
 
 ```bash
-# create a vault (strong master password recommended)
-node --import tsx src/cli/index.ts init "My Vault" "YourMasterPassword"
-
-# generate a strong password
-node --import tsx src/cli/index.ts generate 24
-
-# add an entry
-VAULTSHIELD_NEW_PASSWORD="secret123" \
-  node --import tsx src/cli/index.ts add "Gmail" "user@gmail.com" "https://mail.google.com"
-
-# list entries
-node --import tsx src/cli/index.ts list
-
-# reveal a stored password (a real app would pipe to a timed clipboard)
-node --import tsx src/cli/index.ts get <entry-id>
-
-# change master password
-VAULTSHIELD_NEW_MASTER="NewMaster456" \
-  node --import tsx src/cli/index.ts change-master
+# build & run (port 8090)
+cd spring
+mvn spring-boot:run -Dspring-boot.run.arguments=--server.port=8090
 ```
 
-Environment variables: `VAULTSHIELD_FILE` (vault path, default
-`~/.vaultshield/vault.json`), `VAULTSHIELD_MASTER`, `VAULTSHIELD_NEW_PASSWORD`,
-`VAULTSHIELD_NEW_MASTER`, `VAULTSHIELD_AUTOLOCK_MS`.
+Then open **http://127.0.0.1:8090/** → create a vault with a strong master
+password, add entries, and unlock/reveal/lock. REST API is under `/api`:
+
+- `POST /api/vault/create`, `POST /api/vault/unlock`, `POST /api/session/lock`
+- `GET|POST|PUT|DELETE /api/entries`, `GET /api/entries/{id}`
+- `POST /api/master/change`, `GET /api/generate`, `POST /api/strength`
+- `POST/DELETE/GET /api/keychain/remember|status`
+- `GET /api/health` (liveness probe)
+
+Vault data is written to `~/.vaultshield/vault.json` (configurable via
+`VAULTSHIELD_FILE`). In-memory sessions auto-lock after 5 minutes.
 
 ## 6. Running Tests
 
 ```bash
-npm test        # runs the full unit + e2e suite
+cd spring && mvn test    # full unit + security-boundary suite
 ```
 
 ---
@@ -194,11 +181,9 @@ in-memory store. `VaultService` exposes `rememberUnlock`/`forgetUnlock`/
 - `DELETE /api/keychain/remember` — forget it.
 - `GET  /api/keychain/status` — whether OS keychain is in use.
 
-### 8.4 CI (` .github/workflows/ci.yml`)
-GitHub Actions runs on push/PR to `main`:
-- Node: `npm ci` → `tsc --noEmit` → `npm test` (incl. generator uniformity
-  chi-square) → `npm audit --audit-level=high`.
-- Spring: `mvn test` → `mvn package` → `mvn dependency:tree` (informational).
+### 8.4 CI (`.github/workflows/ci.yml`)
+GitHub Actions runs on push/PR to `main`, on the Spring backend only:
+- `mvn test` → `mvn package` → `mvn dependency:tree` (informational).
 
 ### 8.5 Security-boundary tests (`src/test/.../SecurityBoundaryTest.java`)
 `@SpringBootTest` + MockMvc verify the protections are actually enforced:

@@ -1,17 +1,31 @@
-# Dependencies / build output
-node_modules/
-dist/
-spring/target/
-*.log
+# --- Java / Maven ---
+target/
+*.class
+*.jar
+!spring/target/*.jar
+*.war
+*.ear
+hs_err_pid*
+.idea/
+*.iml
+.vscode/
+.settings/
+.classpath
+.project
 
-# Vault data (secrets must never be committed)
+# --- Vault data (never commit real secrets) ---
 .vaultshield/
 vault.json
-*.vaultshield.backup.json
-spring/app.log
+*.vault
 
-# OS / editor
+# --- OS / editor ---
 .DS_Store
 Thumbs.db
-.idea/
-.vscode/
+*.log
+npm-debug.log*
+.env
+.env.*
+
+# --- Bypassed build artifacts (TypeScript removed) ---
+dist/
+node_modules/
